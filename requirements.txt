@@ -4,3 +4,4 @@ scikit-learn
 gigachat
 python-dotenv
 gspread
+google-auth

@@ -3,12 +3,11 @@ load_dotenv()
 
 import streamlit as st
 import datetime
-import sqlite3
 import pandas as pd
-import random
 from sklearn.ensemble import RandomForestRegressor
 import os
 from gigachat import GigaChat
+import gspread
 
 # 1. Настройка страницы
 st.set_page_config(page_title="MindFlow", page_icon="🌸", layout="centered")
@@ -37,7 +36,7 @@ st.markdown(
         font-family: 'Arial', sans-serif !important;
         font-size: 20px !important;
         font-weight: 600 !important;
-        color: #4a353b !important; /* Мягкий темно-сливовый цвет текста для читаемости */
+        color: #4a353b !important;
     }
 
     /* Крупные заголовки */
@@ -47,7 +46,7 @@ st.markdown(
         font-weight: 900 !important;
         color: #d81b60 !important;
         text-align: center !important;
-        margin-bottom: 10 px !important;
+        margin-bottom: 10px !important;
     }
     h2, h2 span, h3, h3 span {
         font-family: 'Arial', sans-serif !important;
@@ -113,22 +112,107 @@ st.markdown(
         border-radius: 30px !important;
         margin-top: 20px !important;
     }
-        /* Делаем белую карточку под центральным блоком с текстом */
+
+    /* Делаем белую карточку под центральным блоком с текстом */
     .block-container {
-        background-color: rgba(255, 255, 255, 0.92) !important; /* Белый фон (чуть-чуть прозрачный) */
-        border-radius: 30px !important;                         /* Закругляем углы карточки */
-        padding: 40px !important;                               /* Отступы внутри карточки, чтобы текст не лип к краям */
-        margin-top: 30px !important;                            /* Отступ сверху */
-        margin-bottom: 30px !important;                         /* Отступ снизу */
-        box-shadow: 0px 10px 30px rgba(0, 0, 0, 0.08) !important; /* Мягкая тень вокруг белой карточки */
-        max-width: 720px !important;                            /* Ширина белой карточки */
+        background-color: rgba(255, 255, 255, 0.92) !important;
+        border-radius: 30px !important;
+        padding: 40px !important;
+        margin-top: 30px !important;
+        margin-bottom: 30px !important;
+        box-shadow: 0px 10px 30px rgba(0, 0, 0, 0.08) !important;
+        max-width: 720px !important;
     }
     </style>
 """,
     unsafe_allow_html=True,
 )
 
-# ID участника
+# --- Работа с Google Таблицами ---
+COLUMNS = ["id", "participant_id", "date", "sleep", "mood", "energy", "note"]
+
+
+@st.cache_resource
+def get_worksheet():
+    creds_dict = dict(st.secrets["gcp_service_account"])
+    gc = gspread.service_account_from_dict(creds_dict)
+
+    spreadsheet_id = str(st.secrets.get("SPREADSHEET_ID", "")).strip()
+    if spreadsheet_id:
+        sh = gc.open_by_key(spreadsheet_id)
+    else:
+        sheet_name = st.secrets.get("SPREADSHEET_NAME", "MindFlow_Data")
+        sh = gc.open(sheet_name)
+
+    try:
+        return sh.worksheet("checkins")
+    except gspread.exceptions.WorksheetNotFound:
+        ws = sh.add_worksheet(title="checkins", rows=500, cols=10)
+        ws.append_row(COLUMNS, value_input_option="USER_ENTERED")
+        return ws
+
+
+def load_all_checkins() -> pd.DataFrame:
+    ws = get_worksheet()
+    records = ws.get_all_records(expected_headers=COLUMNS)
+    if not records:
+        return pd.DataFrame(columns=COLUMNS)
+
+    df = pd.DataFrame(records)
+    for col in COLUMNS:
+        if col not in df.columns:
+            df[col] = None
+    df = df[COLUMNS]
+
+    df["id"] = pd.to_numeric(df["id"], errors="coerce")
+    df["sleep"] = pd.to_numeric(df["sleep"], errors="coerce")
+    df["mood"] = pd.to_numeric(df["mood"], errors="coerce")
+    df["energy"] = pd.to_numeric(df["energy"], errors="coerce")
+    df["participant_id"] = df["participant_id"].astype(str)
+    df["date"] = df["date"].astype(str)
+    df["note"] = df["note"].astype(str)
+    return df
+
+
+def add_checkin(
+    participant_id: str,
+    date_str: str,
+    sleep: float,
+    mood: int,
+    energy: int,
+    note: str,
+):
+    ws = get_worksheet()
+    df = load_all_checkins()
+    valid_ids = df["id"].dropna()
+    next_id = int(valid_ids.max()) + 1 if not valid_ids.empty else 1
+
+    new_row = [
+        next_id,
+        str(participant_id).strip(),
+        str(date_str),
+        float(sleep),
+        int(mood),
+        int(energy),
+        str(note or "").strip(),
+    ]
+    ws.append_row(new_row, value_input_option="USER_ENTERED")
+
+
+def delete_checkin_by_id(record_id: int) -> bool:
+    ws = get_worksheet()
+    values = ws.get_all_values()
+    if len(values) <= 1:
+        return False
+
+    for idx, row in enumerate(values[1:], start=2):
+        if row and str(row[0]).strip() == str(int(record_id)):
+            ws.delete_rows(idx)
+            return True
+    return False
+
+
+# ID участника в боковой панели
 if "participant_id" not in st.session_state:
     st.session_state["participant_id"] = ""
 
@@ -150,31 +234,35 @@ st.sidebar.caption(
     " анализироваться ИИ."
 )
 
-#создаем таблицу и файл базы
-def init_db():
-    conn = sqlite3.connect('mindflow_test.db')
-    cur = conn.cursor()
-    cur.execute("""
-    CREATE TABLE IF NOT EXISTS checkins (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        participant_id TEXT DEFAULT 'участник_1',
-        date TEXT,
-        sleep REAL,
-        mood INTEGER,
-        energy INTEGER,
-        note TEXT
-        )
-    """)
-    cur.execute("PRAGMA table_info(checkins)")
-    existing_cols = {row[1] for row in cur.fetchall()}
-    if "participant_id" not in existing_cols:
-        cur.execute(
-            "ALTER TABLE checkins ADD COLUMN participant_id TEXT DEFAULT " 'участник_1'
-        )
-    conn.commit()
-    conn.close()
+# Режим администратора в боковой панели
+with st.sidebar.expander("Режим администратора"):
+    admin_pass = st.text_input("Пароль администратора", type="password")
+    expected_pass = st.secrets.get("ADMIN_PASSWORD", "")
 
-init_db()
+    if expected_pass and admin_pass == expected_pass:
+        df_admin = load_all_checkins()
+        st.dataframe(df_admin, use_container_width=True)
+
+        st.download_button(
+            label="Скачать все данные (CSV)",
+            data=df_admin.to_csv(index=False).encode("utf-8-sig"),
+            file_name="mindflow_all_participants.csv",
+            mime="text/csv",
+        )
+
+        if not df_admin.empty and df_admin["id"].notna().any():
+            ids_to_delete = df_admin["id"].dropna().astype(int).tolist()
+            selected_id = st.selectbox(
+                "Выберите ID записи для удаления", options=ids_to_delete
+            )
+            if st.button("Удалить выбранную запись"):
+                if delete_checkin_by_id(selected_id):
+                    st.success(f"Запись #{selected_id} удалена.")
+                    st.rerun()
+                else:
+                    st.warning("Не удалось найти запись с таким ID.")
+    elif admin_pass:
+        st.error("Неверный пароль.")
 
 # 3. Шапка сайта
 st.title("🌸 MindFlow")
@@ -188,25 +276,27 @@ tab_journal, tab_forecast, tab_charts = st.tabs(
     ["📖 Дневник", "🔮 Прогноз", "📊 Графики"]
 )
 
+
 # Функция предсказания энергии
 def predict_next_energy(df, next_sleep: float, next_mood: int):
-  if df is None or len(df) < 5:
-    return None
+    if df is None or len(df) < 5:
+        return None
 
-  clean_df = df.dropna(subset=["sleep", "mood", "energy"])
-  if len(clean_df) < 5:
-    return None
+    clean_df = df.dropna(subset=["sleep", "mood", "energy"])
+    if len(clean_df) < 5:
+        return None
 
-  X = clean_df[["sleep", "mood"]]
-  y = clean_df["energy"]
+    X = clean_df[["sleep", "mood"]]
+    y = clean_df["energy"]
 
-  model = RandomForestRegressor(n_estimators=100, random_state=42)
-  model.fit(X, y)
+    model = RandomForestRegressor(n_estimators=100, random_state=42)
+    model.fit(X, y)
 
-  pred = model.predict([[next_sleep, next_mood]])[0]
-  return round(float(max(1.0, min(5.0, pred))), 1)
+    pred = model.predict([[next_sleep, next_mood]])[0]
+    return round(float(max(1.0, min(5.0, pred))), 1)
 
-# Совет от ИИ
+
+# Совет от ИИ (резервный локальный режим)
 def _local_fallback_advise(note_text: str, pred_energy=None):
     text = (note_text or "").lower().strip()
 
@@ -262,7 +352,8 @@ def _local_fallback_advise(note_text: str, pred_energy=None):
 
 def analyze_note_and_advise(note_text: str, pred_energy=None):
     cleaned_note = (note_text or "").strip()
-    auth_key = os.getenv("GIGACHAT_AUTH_KEY", "").strip()
+    secret_key = st.secrets.get("GIGACHAT_AUTH_KEY") if hasattr(st, "secrets") else ""
+    auth_key = str(secret_key or os.getenv("GIGACHAT_AUTH_KEY", "")).strip()
 
     if not cleaned_note or not auth_key:
         return _local_fallback_advise(cleaned_note, pred_energy)
@@ -298,7 +389,12 @@ def analyze_note_and_advise(note_text: str, pred_energy=None):
                 model_ids[0] if model_ids else "GigaChat-2",
             )
 
-            response = giga.chat({"model": chosen_model, "messages": [{"role": "user", "content": prompt}]})
+            response = giga.chat(
+                {
+                    "model": chosen_model,
+                    "messages": [{"role": "user", "content": prompt}],
+                }
+            )
             raw_answer = response.choices[0].message.content.strip()
 
         tone_label = ""
@@ -325,23 +421,16 @@ def analyze_note_and_advise(note_text: str, pred_energy=None):
         return _local_fallback_advise(cleaned_note, pred_energy)
 
 
-
 # Вкладка 1: ДНЕВНИК (анкета)
 with tab_journal:
     st.subheader("Заполнить данные за сегодня")
 
-    # 1) Ползунок для сна: целые числа
     sleep_hours = st.slider("Сколько часов ты спала?", 0, 12, 7, 1)
-
-    st.write("")  # Небольшой отступ
-
+    st.write("")
     mood = st.slider("А как оценишь настроение?", 1, 5, 3, 1)
+    st.write("")
 
-    st.write("")  # Небольшой отступ
-
-    # 2) Кнопки 1, 2, 3, 4, 5 для уровня энергии, которые загораются при нажатии
     st.write("Уровень энергии:")
-
     if "energy" not in st.session_state:
         st.session_state.energy = 3
 
@@ -353,13 +442,13 @@ with tab_journal:
                 st.session_state.energy = i
                 st.rerun()
 
-    st.write("")  # Небольшой отступ
+    st.write("")
 
-    # 3) Текстовая заметка о дне
-    note = st.text_area("Как прошел твой день? (Заметки / стресс)\n " \
-    "ВНИМАНИЕ! Не указывай в заметке пароли, фамилии и личные данные других людей.")
+    note = st.text_area(
+        "Как прошел твой день? (Заметки / стресс)\n"
+        "ВНИМАНИЕ! Не указывай в заметке пароли, фамилии и личные данные других людей."
+    )
 
-    # 4) Большая розовая кнопка «ОТМЕТИТЬ ДЕНЬ»
     st.markdown('<div class="main-submit">', unsafe_allow_html=True)
     if st.button("ОТМЕТИТЬ ДЕНЬ", type="primary", key="submit_day"):
         pid = st.session_state.get("participant_id", "").strip()
@@ -370,16 +459,15 @@ with tab_journal:
             )
             st.stop()
 
-        conn = sqlite3.connect("mindflow_test.db")
-        cur = conn.cursor()
         today_str = datetime.date.today().isoformat()
-        cur.execute(
-            "INSERT INTO checkins (participant_id, date, sleep, mood, energy,"
-            " note) VALUES (?, ?, ?, ?, ?, ?)",
-            (pid, today_str, sleep_hours, mood, st.session_state.energy, note),
+        add_checkin(
+            participant_id=pid,
+            date_str=today_str,
+            sleep=sleep_hours,
+            mood=mood,
+            energy=st.session_state.energy,
+            note=note,
         )
-        conn.commit()
-        conn.close()
         st.success(
             f"✨ День отмечен! Сон: {sleep_hours} ч, Энергия:"
             f" {st.session_state.energy}/5, Настроение: {mood}/5"
@@ -387,182 +475,174 @@ with tab_journal:
     st.markdown("</div>", unsafe_allow_html=True)
 
 
+# Загружаем записи из Google Таблицы один раз за перерисовку страницы
+df_all = load_all_checkins()
+pid = st.session_state["participant_id"]
+df_user = (
+    df_all[df_all["participant_id"] == pid].sort_values("id", ascending=True).copy()
+    if not df_all.empty
+    else pd.DataFrame(columns=COLUMNS)
+)
+
+
 # Вкладка 2: ПРОГНОЗ
 with tab_forecast:
-  st.subheader("Интеллектуальный прогноз от ИИ")
+    st.subheader("Интеллектуальный прогноз от ИИ")
 
-  conn = sqlite3.connect("mindflow_test.db")
-  df_forecast = pd.read_sql_query(
-      "SELECT * FROM checkins ORDER BY id ASC", conn
-  )
-  conn.close()
-  pid = st.session_state["participant_id"]
-  if not df_forecast.empty and "participant_id" in df_forecast.columns:
-     df_forecast = df_forecast[df_forecast["participant_id"] == pid].copy()
-
-  if len(df_forecast) < 5:
-    st.info(
-        "Нужно хотя бы 5 записей в базе (или заполни 30 тестовых дней во"
-        " вкладке «Графики»), чтобы обучить модель Случайного леса."
-    )
-  else:
-    avg_sleep = round(float(df_forecast["sleep"].tail(7).mean()), 1)
-    avg_mood = int(round(float(df_forecast["mood"].tail(7).mean())))
-
-    pred_energy = predict_next_energy(df_forecast, avg_sleep, avg_mood)
-    st.metric(
-        label="Прогноз уровня энергии на завтра (Random Forest)",
-        value=f"{pred_energy} / 5",
-        delta=f"При ориентире ~{avg_sleep} ч сна и настроении {avg_mood}/5",
-    )
-
-    if pred_energy < 2.8:
-      st.warning(
-          "Внимание: модель прогнозирует сниженный уровень энергии. Лучше не"
-          " планировать перегрузку и пораньше лечь спать."
-      )
+    if len(df_user) < 5:
+        st.info(
+            "Нужно хотя бы 5 записей в базе, чтобы обучить модель Случайного леса."
+        )
     else:
-      st.success(
-          "Прогноз благоприятный: уровень энергии должен быть стабильным."
-      )
+        avg_sleep = round(float(df_user["sleep"].tail(7).mean()), 1)
+        avg_mood = int(round(float(df_user["mood"].tail(7).mean())))
 
-    last_note = ""
-    if "note" in df_forecast.columns and not df_forecast["note"].empty:
-      last_note = str(df_forecast["note"].iloc[-1] or "").strip()
+        pred_energy = predict_next_energy(df_user, avg_sleep, avg_mood)
+        st.metric(
+            label="Прогноз уровня энергии на завтра (Random Forest)",
+            value=f"{pred_energy} / 5",
+            delta=f"При ориентире ~{avg_sleep} ч сна и настроении {avg_mood}/5",
+        )
 
-    tone_label, stress_level, advice_text, mode_used = analyze_note_and_advise(
-        last_note, pred_energy
-    )
+        if pred_energy < 2.8:
+            st.warning(
+                "Внимание: модель прогнозирует сниженный уровень энергии. Лучше не"
+                " планировать перегрузку и пораньше лечь спать."
+            )
+        else:
+            st.success(
+                "Прогноз благоприятный: уровень энергии должен быть стабильным."
+            )
 
-    st.divider()
-    st.subheader("Анализ заметки и персональный совет")
+        last_note = ""
+        if "note" in df_user.columns and not df_user["note"].empty:
+            last_note = str(df_user["note"].iloc[-1] or "").strip()
 
-    if last_note:
-      st.markdown(f"**Последняя заметка:** «{last_note}»")
-    else:
-      st.markdown("**Последняя заметка:** *пока не заполнена*")
+        tone_label, stress_level, advice_text, mode_used = analyze_note_and_advise(
+            last_note, pred_energy
+        )
 
-    st.markdown(f"**Тональность:** {tone_label}")
-    st.markdown(f"**Уровень напряжения по тексту:** {stress_level}")
-    st.info(f"**Совет на завтра:** {advice_text}")
-    st.caption(f"Источник ответа: {mode_used}")
+        st.divider()
+        st.subheader("Анализ заметки и персональный совет")
+
+        if last_note:
+            st.markdown(f"**Последняя заметка:** «{last_note}»")
+        else:
+            st.markdown("**Последняя заметка:** *пока не заполнена*")
+
+        st.markdown(f"**Тональность:** {tone_label}")
+        st.markdown(f"**Уровень напряжения по тексту:** {stress_level}")
+        st.info(f"**Совет на завтра:** {advice_text}")
+        st.caption(f"Источник ответа: {mode_used}")
+
 
 # Вкладка 3: ГРАФИКИ
 with tab_charts:
-  conn = sqlite3.connect("mindflow_test.db")
-  df_charts = pd.read_sql_query(
-      "SELECT * FROM checkins ORDER BY id DESC", conn
-  )
-  conn.close()
+    st.subheader("Графики и динамика показателей")
 
-  pid = st.session_state["participant_id"]
-  if not df_charts.empty and "participant_id" in df_charts.columns:
-       df_charts = df_charts[df_charts["participant_id"] == pid].copy()
-
-  st.subheader("Графики и динамика показателей")
-
-  if df_charts.empty:
-    st.info(
-        "Пока записей нет — заполни форму во вкладке «Дневник»"
-    )
-  else:
-    df_sorted = df_charts.sort_values("id", ascending=True).copy()
-
-    metric_map = {
-        "Энергия": "energy",
-        "Сон (ч)": "sleep",
-        "Настроение": "mood",
-    }
-    available_metrics = [
-        label for label, col in metric_map.items() if col in df_sorted.columns
-    ]
-
-    c_metric, c_window = st.columns(2)
-    selected_label = c_metric.selectbox(
-        "Показатель на графике", available_metrics
-    )
-    window_options = ["Все записи", "Последние 7 записей", "Последние 14 записей"]
-    selected_window = c_window.selectbox("Период", window_options)
-
-    plot_df = df_sorted.copy()
-    if selected_window == "Последние 7 записей":
-      plot_df = plot_df.tail(7)
-    elif selected_window == "Последние 14 записей":
-      plot_df = plot_df.tail(14)
-
-    col_name = metric_map[selected_label]
-    x_col = "date" if "date" in plot_df.columns else "id"
-    chart_df = plot_df.set_index(x_col)[[col_name]].rename(
-        columns={col_name: selected_label}
-    )
-    st.line_chart(chart_df, width="stretch")
-
-    st.divider()
-    st.subheader("Таблица записей")
-
-    display_cols = [
-        c
-        for c in ["date", "sleep", "mood", "energy", "note"]
-        if c in df_charts.columns
-    ]
-    table_df = df_charts[display_cols].rename(columns={
-        "date": "Дата",
-        "sleep": "Сон (ч)",
-        "mood": "Настроение",
-        "energy": "Энергия",
-        "note": "Заметка",
-    })
-
-    col_cfg = {}
-    if "Сон (ч)" in table_df.columns:
-      col_cfg["Сон (ч)"] = st.column_config.NumberColumn(format="%.1f ч")
-    if "Настроение" in table_df.columns:
-      col_cfg["Настроение"] = st.column_config.NumberColumn(format="%d / 5")
-    if "Энергия" in table_df.columns:
-      col_cfg["Энергия"] = st.column_config.NumberColumn(format="%d / 5")
-    if "Заметка" in table_df.columns:
-      col_cfg["Заметка"] = st.column_config.TextColumn(width="large")
-
-    st.dataframe(
-        table_df,
-        hide_index=True,
-        width="stretch",
-        column_config=col_cfg,
-    )
-
-    if len(df_charts) >= 3:
-      st.divider()
-      st.subheader("Математический анализ связей (коэффициент Пирсона)")
-
-      corr_sleep_energy = df_charts["sleep"].corr(
-          df_charts["energy"], method="pearson"
-      )
-      corr_sleep_mood = df_charts["sleep"].corr(
-          df_charts["mood"], method="pearson"
-      )
-      corr_mood_energy = df_charts["mood"].corr(
-          df_charts["energy"], method="pearson"
-      )
-
-      m1, m2, m3 = st.columns(3)
-      m1.metric("Сон ↔ Энергия", f"{corr_sleep_energy:.2f}")
-      m2.metric("Сон ↔ Настроение", f"{corr_sleep_mood:.2f}")
-      m3.metric("Настроение ↔ Энергия", f"{corr_mood_energy:.2f}")
-
-      abs_r = abs(corr_sleep_energy)
-      if abs_r >= 0.7:
-        strength = "сильная"
-      elif abs_r >= 0.4:
-        strength = "умеренная"
-      else:
-        strength = "слабая"
-
-      direction = "прямая" if corr_sleep_energy >= 0 else "обратная"
-      st.info(
-          "Связь между продолжительностью сна и уровнем энергии:"
-          f" **{strength} {direction}** ($r = {corr_sleep_energy:.2f}$)."
-      )
+    if df_user.empty:
+        st.info("Пока записей нет — заполни форму во вкладке «Дневник»")
     else:
-      st.caption(
-          "Добавь хотя бы 3 записи, чтобы рассчитать коэффициент Пирсона."
-      )
+        df_sorted = df_user.sort_values("id", ascending=True).copy()
+        df_charts = df_user.sort_values("id", ascending=False).copy()
+
+        metric_map = {
+            "Энергия": "energy",
+            "Сон (ч)": "sleep",
+            "Настроение": "mood",
+        }
+        available_metrics = [
+            label for label, col in metric_map.items() if col in df_sorted.columns
+        ]
+
+        c_metric, c_window = st.columns(2)
+        selected_label = c_metric.selectbox(
+            "Показатель на графике", available_metrics
+        )
+        window_options = ["Все записи", "Последние 7 записей", "Последние 14 записей"]
+        selected_window = c_window.selectbox("Период", window_options)
+
+        plot_df = df_sorted.copy()
+        if selected_window == "Последние 7 записей":
+            plot_df = plot_df.tail(7)
+        elif selected_window == "Последние 14 записей":
+            plot_df = plot_df.tail(14)
+
+        col_name = metric_map[selected_label]
+        x_col = "date" if "date" in plot_df.columns else "id"
+        chart_df = plot_df.set_index(x_col)[[col_name]].rename(
+            columns={col_name: selected_label}
+        )
+        st.line_chart(chart_df, width="stretch")
+
+        st.divider()
+        st.subheader("Таблица записей")
+
+        display_cols = [
+            c
+            for c in ["date", "sleep", "mood", "energy", "note"]
+            if c in df_charts.columns
+        ]
+        table_df = df_charts[display_cols].rename(
+            columns={
+                "date": "Дата",
+                "sleep": "Сон (ч)",
+                "mood": "Настроение",
+                "energy": "Энергия",
+                "note": "Заметка",
+            }
+        )
+
+        col_cfg = {}
+        if "Сон (ч)" in table_df.columns:
+            col_cfg["Сон (ч)"] = st.column_config.NumberColumn(format="%.1f ч")
+        if "Настроение" in table_df.columns:
+            col_cfg["Настроение"] = st.column_config.NumberColumn(format="%d / 5")
+        if "Энергия" in table_df.columns:
+            col_cfg["Энергия"] = st.column_config.NumberColumn(format="%d / 5")
+        if "Заметка" in table_df.columns:
+            col_cfg["Заметка"] = st.column_config.TextColumn(width="large")
+
+        st.dataframe(
+            table_df,
+            hide_index=True,
+            width="stretch",
+            column_config=col_cfg,
+        )
+
+        if len(df_charts) >= 3:
+            st.divider()
+            st.subheader("Математический анализ связей (коэффициент Пирсона)")
+
+            corr_sleep_energy = df_charts["sleep"].corr(
+                df_charts["energy"], method="pearson"
+            )
+            corr_sleep_mood = df_charts["sleep"].corr(
+                df_charts["mood"], method="pearson"
+            )
+            corr_mood_energy = df_charts["mood"].corr(
+                df_charts["energy"], method="pearson"
+            )
+
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Сон ↔ Энергия", f"{corr_sleep_energy:.2f}")
+            m2.metric("Сон ↔ Настроение", f"{corr_sleep_mood:.2f}")
+            m3.metric("Настроение ↔ Энергия", f"{corr_mood_energy:.2f}")
+
+            abs_r = abs(corr_sleep_energy)
+            if abs_r >= 0.7:
+                strength = "сильная"
+            elif abs_r >= 0.4:
+                strength = "умеренная"
+            else:
+                strength = "слабая"
+
+            direction = "прямая" if corr_sleep_energy >= 0 else "обратная"
+            st.info(
+                "Связь между продолжительностью сна и уровнем энергии:"
+                f" **{strength} {direction}** ($r = {corr_sleep_energy:.2f}$)."
+            )
+        else:
+            st.caption(
+                "Добавь хотя бы 3 записи, чтобы рассчитать коэффициент Пирсона."
+            )

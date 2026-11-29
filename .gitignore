@@ -1,3 +1,21 @@
 .env
 *.db
 __pycache__/
+
+GIGACHAT_AUTH_KEY="MDFhMjE2ZWYtMjA4Yy03ZTllLWE5OWEtMzhmNTcxYzI1MzAxOmUwZDkzYTBhLTE4NTQtNGI5OC04YzI4LTIyYmRiMTY0OGZlOA=="
+ADMIN_PASSWORD = "yaraadmin"
+SPREADSHEET_NAME = "MindFlow_Data"
+SPREADSHEET_ID = "1xeTH72YfpkNEGQjOo74uFUGG7Nksbi-mV9SBvUq9dco"
+
+[gcp_service_account]
+type="service_account"
+project_id= "mind-flow-sheets"
+private_key_id= "cbfdd65696173d0e1fb6d778f37061389b4d2c97"
+private_key= "-----BEGIN PRIVATE KEY-----\nMIIEvwIBADANBgkqhkiG9w0BAQEFAASCBKkwggSlAgEAAoIBAQC9qaERflHRIRut\ntQPqoZkoG8cnt6J5uop0NsXOFjbZl7rnKcMD5WO2En0xn0X82xTSP5sDxkqedRSi\ngAwT6DZWPnhb9jUvFDaVWXFuPPdo7syGlR2vhXrzBLtuN90yqGHe+I1DzMSY+ZFm\nSelpt/cngYVwtYPjglUg1pJagbiMzIidh9yXNhAD2Lz0RPfWmyU+9xPdev6BA3Zp\nExygKuE5OX6lTJUe+rvL5LHnQetZ5Kd948u0iKx3igAfsLVjGVyqvtILTm1Yu/V4\nSyk9MHWLAoxE5G3zmUyTpNjLYTixWYwMs0m892D7C4tX5PTMURcRO21/rdUgm1UG\nZclSavJhAgMBAAECggEAAjM+VOWeoPg9vZH/nT7cd/ogtdS5dH+IlGpaohx9y4+g\n2NkBoFXQo1Xg/eqhy+ybmPfi5HhRLpLRQbBMIP1xI+zrRfAnTcovyXYRMgUnKhxU\n3u5rZA/uBPEbLRDKYrG7rtsAs9/fVWTmeNY0NjOuti1SNjCizTwzPYNxQs4aTjlc\nl6VNYDPrsJ/xXl50TYhMyKD/XJYPYalmMswCac4fBKE22ilK146vrKkApWrmFMVC\n5vm7sGh/N41BiaC8AkAemv54FxJk4rDW3xWOmzrkQRR3vl5ksXTWzncdKl33qVSz\nebPWEZtWk0njQn6wGH+b/HuwqcTicdG2vBJoDjQ7wQKBgQDjwdIEnA7wTP4btD2O\nglQASD8wO9OIDiLpoEfrBz6aag92v2MLPk/D1Mt+SBNMsofclr6T8Zg1uy/IdIBe\ncGz0lhzp1xrInGBYL/wKCCkgVzZbOZ2UjqqGunA35HBeIB72nKwj9fiUCIt5Tx8U\nJuXbPWQq0OwTOQTGwg4tpm4w3wKBgQDVLn5zPO6iGBXq/Ht5zP4nFYgvhkfXx9xW\nzGUo3IXlFEGfybV0Cnjp5AOD7PpuzDYPQULokm5q5rq9x58Pjk6d3U7WWVblEM5m\nvJBgoviPY8hZ+TicGGGmUliC27gI8jb3eWJLDGMbGJRI9HpyeTNTY5dlV2G1C7pC\nBXqKm68EvwKBgQDNQF15Q/5+dpRF+T/ETxVOj81KNZAjO8Ig0w4c85FqbQx0knO6\nrTQLIpkku+WQqA+iLsOe5gmq2n9sYflRonW+Ug3KesyrX6m/r7auf744ZAAbZCfr\nukpZUmlRJXBSkxX0XysO2VtkZPL0puY2LfvVgVTk9RTbGfaA/F70qtkA9wKBgQDJ\nrffBK+cTALhTnFNwcqgK78rsMxxqntDsaOhXFPGzPEutUJXS10l29NkCiUKPabDH\nE9Wp00aU6f3HJ0Bq5hWoMcOw88pKYXDzLvdkBSoj9aGIxUdyHXrcb9D+08Ey7Xtk\n+rgsCecErmcy8d+ZxuHwxSponJd6QUMPzMEWupyEXwKBgQCnIV8yoGYB4SMsfGqW\nu9jFHkYaopjKYpYmYLdfOfuKYWGzVC1TxTu0TDPftBUF4ANv4OH1TadVq3DCi4O4\nlKkNVd02JAtpoy24rQP/BdXDOCeD1TLIQRxkbT2P7BgLCsVjpsrNVXVfhkW2FXMv\nL1Rn9hHj4NKUvv8lM5OLBs2EFw==\n-----END PRIVATE KEY-----\n"
+client_email= "mindflow-bot@mind-flow-sheets.iam.gserviceaccount.com"
+client_id= "117484749720805511718"
+auth_uri= "https://accounts.google.com/o/oauth2/auth"
+token_uri= "https://oauth2.googleapis.com/token"
+auth_provider_x509_cert_url= "https://www.googleapis.com/oauth2/v1/certs"
+client_x509_cert_url="https://www.googleapis.com/robot/v1/metadata/x509/mindflow-bot%40mind-flow-sheets.iam.gserviceaccount.com"
+universe_domain= "googleapis.com"
