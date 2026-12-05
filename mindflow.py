@@ -12,7 +12,7 @@ import gspread
 # 1. Настройка страницы
 st.set_page_config(page_title="MindFlow", page_icon="🌸", layout="centered")
 
-# 2. Настройка дизайна (Розово-персиковый фон с полупрозрачными цветами, шрифт Arial, кнопки)
+# 2. Настройка дизайна
 st.markdown(
     """
     <style>
@@ -56,21 +56,27 @@ st.markdown(
     }
 
     /* Кнопки-вкладки (Дневник, Прогноз, Графики) */
+    div[data-testid="stTabs"] [role="tablist"] {
+        gap: 8px !important;
+        flex-wrap: nowrap !important;
+    }
     button[data-baseweb="tab"] {
         font-size: 20px !important;
         font-weight: bold !important;
         padding: 15px 25px !important;
-        margin-right: 10px !important;
+        margin-right: 0px !important;
         border-radius: 15px !important;
         background-color: rgba(255, 255, 255, 0.75) !important;
         border: 2px solid #ffc1d3 !important;
+        white-space: nowrap !important;
     }
     button[data-baseweb="tab"] p {
         font-size: 20px !important;
         font-weight: bold !important;
+        margin: 0 !important;
     }
 
-    /* Обычные кнопки (для цифр энергии 1, 2, 3, 4, 5 — когда они НЕ выбраны) */
+    /* Обычные кнопки (для цифр энергии 1, 2, 3, 4, 5 — как в исходнике) */
     div.stButton > button[kind="secondary"] {
         background-color: rgba(255, 255, 255, 0.85) !important;
         color: #5c3c44 !important;
@@ -122,6 +128,32 @@ st.markdown(
         margin-bottom: 30px !important;
         box-shadow: 0px 10px 30px rgba(0, 0, 0, 0.08) !important;
         max-width: 720px !important;
+    }
+
+    /* Адаптация карточки и вкладок под узкий экран телефона */
+    @media (max-width: 600px) {
+        .block-container {
+            padding: 18px 14px !important;
+            margin-top: 10px !important;
+            margin-bottom: 16px !important;
+            border-radius: 20px !important;
+        }
+        h1, h1 span {
+            font-size: 36px !important;
+            margin-bottom: 6px !important;
+        }
+        div[data-testid="stTabs"] [role="tablist"] {
+            gap: 4px !important;
+        }
+        button[data-baseweb="tab"] {
+            padding: 8px 8px !important;
+            border-radius: 12px !important;
+            flex: 1 1 0 !important;
+            min-width: 0 !important;
+        }
+        button[data-baseweb="tab"] p {
+            font-size: 13px !important;
+        }
     }
     </style>
 """,
@@ -295,7 +327,8 @@ def predict_next_energy(df, next_sleep: float, next_mood: int):
     pred = model.predict([[next_sleep, next_mood]])[0]
     return round(float(max(1.0, min(5.0, pred))), 1)
 
-# прогноз и факт 
+
+# прогноз и факт
 def evaluate_forecast_history(df_user):
     if df_user is None or len(df_user) < 4:
         return None, None
@@ -321,7 +354,6 @@ def evaluate_forecast_history(df_user):
         model = RandomForestRegressor(n_estimators=100, random_state=42)
         model.fit(train_df[["sleep", "mood"]], train_df["energy"])
 
-        # Ориентир снов и настроения на момент шага i (среднее за последние дни до шага i)
         ref_sleep = float(train_df["sleep"].tail(7).mean())
         ref_mood = float(train_df["mood"].tail(7).mean())
         pred_val = float(model.predict(pd.DataFrame([[ref_sleep, ref_mood]], columns=["sleep", "mood"]))[0])
@@ -488,6 +520,7 @@ def analyze_note_and_advise(
         st.caption(f"Fallback причина: {e}")
         return _local_fallback_advise(cleaned_note, pred_energy)
 
+
 # Вкладка 1: ДНЕВНИК (анкета)
 with tab_journal:
     st.subheader("Заполнить данные за сегодня")
@@ -512,7 +545,7 @@ with tab_journal:
     st.write("")
 
     note = st.text_area(
-        "Как прошел твой день?\n" 
+        "Как прошел твой день?\n"
         "Чем подробнее напишешь, тем точнее будет прогноз :) \n"
         "ВНИМАНИЕ! Не указывай в заметке пароли, фамилии и личные данные других людей."
     )
@@ -567,9 +600,11 @@ with tab_forecast:
 
         pred_energy = predict_next_energy(df_user, avg_sleep, avg_mood)
         st.metric(
-            label="Прогноз уровня энергии на завтра (Random Forest)",
+            label="Прогноз уровня энергии на завтра",
             value=f"{pred_energy} / 5",
-            delta=f"При ориентире ~{avg_sleep} ч сна и настроении {avg_mood}/5",
+        )
+        st.caption(
+            f"Ориентир: ~{avg_sleep} ч сна и настроение {avg_mood}/5"
         )
 
         if pred_energy < 2.8:
@@ -609,7 +644,7 @@ with tab_forecast:
         st.info(f"**Совет на завтра:** {advice_text}")
         st.caption(f"Источник ответа: {mode_used}")
 
-        #вывод таблицы факт - прогноз
+        # вывод таблицы факт - прогноз
         st.divider()
         st.subheader("Проверка точности прогноза на прошлых записях")
         history_df, mae_val = evaluate_forecast_history(df_user)
@@ -625,6 +660,7 @@ with tab_forecast:
             )
             st.metric("Средняя абсолютная ошибка (MAE)", f"{mae_val} / 5")
             st.dataframe(history_df, use_container_width=True, hide_index=True)
+
 
 # Вкладка 3: ГРАФИКИ
 with tab_charts:
@@ -714,10 +750,9 @@ with tab_charts:
                 df_charts["energy"], method="pearson"
             )
 
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Сон ↔ Энергия", f"{corr_sleep_energy:.2f}")
-            m2.metric("Сон ↔ Настроение", f"{corr_sleep_mood:.2f}")
-            m3.metric("Настроение ↔ Энергия", f"{corr_mood_energy:.2f}")
+            st.metric("Сон ↔ Энергия", f"{corr_sleep_energy:.2f}")
+            st.metric("Сон ↔ Настроение", f"{corr_sleep_mood:.2f}")
+            st.metric("Настроение ↔ Энергия", f"{corr_mood_energy:.2f}")
 
             abs_r = abs(corr_sleep_energy)
             if abs_r >= 0.7:
@@ -736,4 +771,3 @@ with tab_charts:
             st.caption(
                 "Добавь хотя бы 3 записи, чтобы рассчитать коэффициент Пирсона."
             )
-        
