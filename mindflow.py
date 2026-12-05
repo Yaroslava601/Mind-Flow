@@ -295,6 +295,56 @@ def predict_next_energy(df, next_sleep: float, next_mood: int):
     pred = model.predict([[next_sleep, next_mood]])[0]
     return round(float(max(1.0, min(5.0, pred))), 1)
 
+# прогноз и факт 
+def evaluate_forecast_history(df_user):
+    if df_user is None or len(df_user) < 4:
+        return None, None
+
+    df_sorted = df_user.copy()
+    if "date" in df_sorted.columns:
+        df_sorted["_dt"] = pd.to_datetime(df_sorted["date"], errors="coerce")
+        df_sorted = df_sorted.sort_values("_dt", kind="mergesort").reset_index(drop=True)
+    else:
+        df_sorted = df_sorted.reset_index(drop=True)
+
+    df_sorted["sleep"] = pd.to_numeric(df_sorted["sleep"], errors="coerce")
+    df_sorted["mood"] = pd.to_numeric(df_sorted["mood"], errors="coerce")
+    df_sorted["energy"] = pd.to_numeric(df_sorted["energy"], errors="coerce")
+    df_sorted = df_sorted.dropna(subset=["sleep", "mood", "energy"]).reset_index(drop=True)
+
+    if len(df_sorted) < 4:
+        return None, None
+
+    records = []
+    for i in range(3, len(df_sorted)):
+        train_df = df_sorted.iloc[:i]
+        model = RandomForestRegressor(n_estimators=100, random_state=42)
+        model.fit(train_df[["sleep", "mood"]], train_df["energy"])
+
+        # Ориентир снов и настроения на момент шага i (среднее за последние дни до шага i)
+        ref_sleep = float(train_df["sleep"].tail(7).mean())
+        ref_mood = float(train_df["mood"].tail(7).mean())
+        pred_val = float(model.predict(pd.DataFrame([[ref_sleep, ref_mood]], columns=["sleep", "mood"]))[0])
+        pred_val = max(1.0, min(5.0, round(pred_val, 1)))
+
+        actual_val = float(df_sorted.loc[i, "energy"])
+        abs_error = round(abs(pred_val - actual_val), 2)
+
+        date_str = str(df_sorted.loc[i, "date"]) if "date" in df_sorted.columns else f"День {i + 1}"
+        records.append({
+            "Дата / запись": date_str,
+            "Прогноз": pred_val,
+            "Факт": round(actual_val, 1),
+            "Отклонение": abs_error,
+        })
+
+    if not records:
+        return None, None
+
+    res_df = pd.DataFrame(records)
+    mae = round(float(res_df["Отклонение"].mean()), 2)
+    return res_df, mae
+
 
 # Совет от ИИ (резервный локальный режим)
 def _local_fallback_advise(note_text: str, pred_energy=None):
@@ -350,7 +400,13 @@ def _local_fallback_advise(note_text: str, pred_energy=None):
     return tone_label, stress_level, advice, "Локальный режим"
 
 
-def analyze_note_and_advise(note_text: str, pred_energy=None):
+def analyze_note_and_advise(
+    note_text: str,
+    pred_energy=None,
+    last_sleep=None,
+    last_mood=None,
+    last_energy=None,
+):
     cleaned_note = (note_text or "").strip()
     secret_key = st.secrets.get("GIGACHAT_AUTH_KEY") if hasattr(st, "secrets") else ""
     auth_key = str(secret_key or os.getenv("GIGACHAT_AUTH_KEY", "")).strip()
@@ -358,20 +414,32 @@ def analyze_note_and_advise(note_text: str, pred_energy=None):
     if not cleaned_note or not auth_key:
         return _local_fallback_advise(cleaned_note, pred_energy)
 
-    pred_info = (
-        f"Прогноз энергии на завтра: {pred_energy} из 5."
-        if pred_energy is not None
-        else "Прогноз энергии пока не рассчитан."
-    )
+    metrics_parts = []
+    if last_sleep is not None:
+        metrics_parts.append(f"сон сегодня: {last_sleep} ч")
+    if last_mood is not None:
+        metrics_parts.append(f"настроение: {last_mood}/5")
+    if last_energy is not None:
+        metrics_parts.append(f"энергия: {last_energy}/5")
+    if pred_energy is not None:
+        metrics_parts.append(f"прогноз энергии на завтра: {pred_energy}/5")
+
+    metrics_info = ", ".join(metrics_parts) if metrics_parts else "показатели не переданы"
 
     prompt = (
-        "Проанализируй дневниковую заметку пользователя за день.\n"
-        f"{pred_info}\n"
-        f"Заметка: \"{cleaned_note}\"\n\n"
-        "Ответь строго в таком формате (3 короткие строки, без лишнего текста):\n"
-        "ТОНАЛЬНОСТЬ: <кратко, 2-4 слова>\n"
+        "Ты бережный и практичный помощник-наставник для старшеклассника, который помогает предотвратить учебное выгорание.\n"
+        "Проанализируй дневниковую заметку пользователя за день и его показатели.\n"
+        f"Показатели: {metrics_info}.\n"
+        f"Заметка пользователя: \"{cleaned_note}\"\n\n"
+        "Дай конкретный, живой и полезный отклик. Избегай банальных фраз вроде «просто отдохни» или «не переживай». "
+        "Обязательно зацепись за конкретные дела, дедлайны или эмоции из текста заметки и предложи понятный микро-план.\n"
+        "Ответь строго в таком формате (без лишних вступлений):\n"
+        "ТОНАЛЬНОСТЬ: <эмоциональный фон самой заметки пользователя, кратко, 2-4 слова>\n"
         "НАПРЯЖЕНИЕ: <Низкий / Умеренный / Повышенный>\n"
-        "СОВЕТ: <один практичный и бережный совет на 1-2 предложения на русском>"
+        "СОВЕТ: <развёрнутая, поддерживающая и конкретная рекомендация на 3-4 предложения: "
+        "1) короткая поддержка по ситуации из заметки; "
+        "2) 1-2 конкретных шага, как распределить силы и задачи на вечер/завтра с учётом прогноза энергии; "
+        "3) рекомендация по восстановлению/сну. Пиши в одном абзаце без переносов строк>"
     )
 
     try:
@@ -420,7 +488,6 @@ def analyze_note_and_advise(note_text: str, pred_energy=None):
         st.caption(f"Fallback причина: {e}")
         return _local_fallback_advise(cleaned_note, pred_energy)
 
-
 # Вкладка 1: ДНЕВНИК (анкета)
 with tab_journal:
     st.subheader("Заполнить данные за сегодня")
@@ -445,7 +512,8 @@ with tab_journal:
     st.write("")
 
     note = st.text_area(
-        "Как прошел твой день? (Заметки / стресс)\n"
+        "Как прошел твой день?\n" 
+        "Чем подробнее напишешь, тем точнее будет прогноз :) \n"
         "ВНИМАНИЕ! Не указывай в заметке пароли, фамилии и личные данные других людей."
     )
 
@@ -514,12 +582,18 @@ with tab_forecast:
                 "Прогноз благоприятный: уровень энергии должен быть стабильным."
             )
 
-        last_note = ""
-        if "note" in df_user.columns and not df_user["note"].empty:
-            last_note = str(df_user["note"].iloc[-1] or "").strip()
+        last_row = df_user.iloc[-1]
+        last_note = str(last_row.get("note", "") or "").strip()
+        last_sleep = last_row.get("sleep")
+        last_mood = last_row.get("mood")
+        last_energy = last_row.get("energy")
 
         tone_label, stress_level, advice_text, mode_used = analyze_note_and_advise(
-            last_note, pred_energy
+            last_note,
+            pred_energy=pred_energy,
+            last_sleep=last_sleep,
+            last_mood=last_mood,
+            last_energy=last_energy,
         )
 
         st.divider()
@@ -535,6 +609,22 @@ with tab_forecast:
         st.info(f"**Совет на завтра:** {advice_text}")
         st.caption(f"Источник ответа: {mode_used}")
 
+        #вывод таблицы факт - прогноз
+        st.divider()
+        st.subheader("Проверка точности прогноза на прошлых записях")
+        history_df, mae_val = evaluate_forecast_history(df_user)
+
+        if history_df is None:
+            st.info(
+                "Для автоматического сравнения «Прогноз vs Факт» нужно минимум 4 записи пользователя "
+                "(модель обучается на первых 3+ записях и проверяется на следующих)."
+            )
+        else:
+            st.caption(
+                "На каждом шаге модель обучалась на предыдущих записях и оценивалась по фактическому уровню энергии:"
+            )
+            st.metric("Средняя абсолютная ошибка (MAE)", f"{mae_val} / 5")
+            st.dataframe(history_df, use_container_width=True, hide_index=True)
 
 # Вкладка 3: ГРАФИКИ
 with tab_charts:
@@ -646,3 +736,4 @@ with tab_charts:
             st.caption(
                 "Добавь хотя бы 3 записи, чтобы рассчитать коэффициент Пирсона."
             )
+        
