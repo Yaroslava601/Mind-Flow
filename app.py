@@ -500,9 +500,12 @@ def analyze_note_and_advise(
         tone_label = ""
         stress_level = ""
         advice = ""
+        other_lines = []
 
         for line in raw_answer.splitlines():
-            line_clean = line.strip()
+            line_clean = line.strip().strip("*")
+            if not line_clean:
+                continue
             upper = line_clean.upper()
             if upper.startswith("ТОНАЛЬНОСТЬ:"):
                 tone_label = line_clean.split(":", 1)[1].strip()
@@ -510,6 +513,12 @@ def analyze_note_and_advise(
                 stress_level = line_clean.split(":", 1)[1].strip()
             elif upper.startswith("СОВЕТ:"):
                 advice = line_clean.split(":", 1)[1].strip()
+            else:
+                other_lines.append(line_clean)
+
+        # Если GigaChat написал тональность первой строкой без префикса "ТОНАЛЬНОСТЬ:"
+        if not tone_label and other_lines:
+            tone_label = other_lines[0].capitalize()
 
         if tone_label and stress_level and advice:
             return tone_label, stress_level, advice, "GigaChat API"
@@ -519,8 +528,6 @@ def analyze_note_and_advise(
     except Exception as e:
         st.caption(f"Fallback причина: {e}")
         return _local_fallback_advise(cleaned_note, pred_energy)
-
-
 # Вкладка 1: ДНЕВНИК (анкета)
 with tab_journal:
     st.subheader("Заполнить данные за сегодня")

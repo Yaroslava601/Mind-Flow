@@ -161,7 +161,7 @@ st.markdown(
 )
 
 # --- Работа с Google Таблицами ---
-COLUMNS = ["id", "participant_id", "date", "sleep", "mood", "energy", "note"]
+COLUMNS = ["id", "participant_id", "date", "sleep", "mood", "energy", "note", "forecast_next"]
 
 
 @st.cache_resource
@@ -203,6 +203,7 @@ def load_all_checkins() -> pd.DataFrame:
     df["participant_id"] = df["participant_id"].astype(str)
     df["date"] = df["date"].astype(str)
     df["note"] = df["note"].astype(str)
+    df["forecast_next"] = pd.to_numeric(df["forecast_next"], errors="coerce")
     return df
 
 
@@ -213,6 +214,7 @@ def add_checkin(
     mood: int,
     energy: int,
     note: str,
+    forecast_next = None,
 ):
     ws = get_worksheet()
     df = load_all_checkins()
@@ -227,6 +229,7 @@ def add_checkin(
         int(mood),
         int(energy),
         str(note or "").strip(),
+        round(float(forecast_next), 1) if forecast_next is not None else ""
     ]
     ws.append_row(new_row, value_input_option="USER_ENTERED")
 
@@ -500,9 +503,12 @@ def analyze_note_and_advise(
         tone_label = ""
         stress_level = ""
         advice = ""
+        other_lines = []
 
         for line in raw_answer.splitlines():
-            line_clean = line.strip()
+            line_clean = line.strip().strip("*")
+            if not line_clean:
+                continue
             upper = line_clean.upper()
             if upper.startswith("ТОНАЛЬНОСТЬ:"):
                 tone_label = line_clean.split(":", 1)[1].strip()
@@ -510,6 +516,12 @@ def analyze_note_and_advise(
                 stress_level = line_clean.split(":", 1)[1].strip()
             elif upper.startswith("СОВЕТ:"):
                 advice = line_clean.split(":", 1)[1].strip()
+            else:
+                other_lines.append(line_clean)
+
+        # Если GigaChat написал тональность первой строкой без префикса "ТОНАЛЬНОСТЬ:"
+        if not tone_label and other_lines:
+            tone_label = other_lines[0].capitalize()
 
         if tone_label and stress_level and advice:
             return tone_label, stress_level, advice, "GigaChat API"
@@ -519,8 +531,6 @@ def analyze_note_and_advise(
     except Exception as e:
         st.caption(f"Fallback причина: {e}")
         return _local_fallback_advise(cleaned_note, pred_energy)
-
-
 # Вкладка 1: ДНЕВНИК (анкета)
 with tab_journal:
     st.subheader("Заполнить данные за сегодня")
@@ -561,6 +571,22 @@ with tab_journal:
             st.stop()
 
         today_str = datetime.date.today().isoformat()
+        df_all = load_all_checkins()
+        df_user = df_all[df_all["participant_id"] == pid].copy()
+
+        new_entry_df = pd.DataFrame([{
+            "participant_id": pid,
+            "date": today_str,
+            "sleep": float(sleep_hours),
+            "mood": int(mood),
+            "energy": int(st.session_state.energy),
+            "note": str(note or "").strip(),
+        }])
+        df_with_today = pd.concat([df_user, new_entry_df], ignore_index=True)
+
+        pred_next = predict_next_energy(
+            df_with_today, next_sleep=float(sleep_hours), next_mood=int(mood),
+        )
         add_checkin(
             participant_id=pid,
             date_str=today_str,
@@ -568,6 +594,7 @@ with tab_journal:
             mood=mood,
             energy=st.session_state.energy,
             note=note,
+            forecast_next=pred_next,
         )
         st.success(
             f"✨ День отмечен! Сон: {sleep_hours} ч, Энергия:"
