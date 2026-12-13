@@ -614,20 +614,24 @@ df_user = (
 
 
 # Вкладка 2: ПРОГНОЗ
+# Вкладка 2: ПРОГНОЗ
 with tab_forecast:
     st.subheader("Интеллектуальный прогноз от ИИ")
 
+    # Оставляем только полностью заполненные записи для модели
+    clean_user_df = df_user.dropna(subset=["sleep", "mood", "energy"])
+
     pred_energy = None
-    if len(df_user) < 5:
+    if len(clean_user_df) < 5:
         st.info(
-            "Нужно хотя бы 5 записей в базе, чтобы обучить модель Случайного леса "
+            "Нужно хотя бы 5 полностью заполненных записей в базе, чтобы обучить модель Случайного леса "
             "и рассчитать прогноз энергии на завтра."
         )
     else:
-        avg_sleep = round(float(df_user["sleep"].tail(7).mean()), 1)
-        avg_mood = int(round(float(df_user["mood"].tail(7).mean())))
+        avg_sleep = round(float(clean_user_df["sleep"].tail(7).mean()), 1)
+        avg_mood = int(round(float(clean_user_df["mood"].tail(7).mean())))
 
-        pred_energy = predict_next_energy(df_user, avg_sleep, avg_mood)
+        pred_energy = predict_next_energy(clean_user_df, avg_sleep, avg_mood)
         st.metric(
             label="Прогноз уровня энергии на завтра",
             value=f"{pred_energy} / 5",
@@ -636,7 +640,7 @@ with tab_forecast:
             f"Ориентир: ~{avg_sleep} ч сна и настроение {avg_mood}/5"
         )
 
-        if pred_energy < 2.8:
+        if pred_energy is not None and pred_energy < 2.8:
             st.warning(
                 "Внимание: модель прогнозирует сниженный уровень энергии. Лучше не"
                 " планировать перегрузку и пораньше лечь спать."
@@ -673,7 +677,7 @@ with tab_forecast:
         if last_note:
             st.markdown(f"**Последняя заметка:** «{last_note}»")
         else:
-            st.markdown("**Последняя заметка:** *не заполнена (используется дежурный совет)*")
+            st.markdown("**Последняя заметка:** *не заполнена.*")
 
         st.markdown(f"**Тональность:** {tone_label}")
         st.markdown(f"**Уровень напряжения по тексту:** {stress_level}")
@@ -687,8 +691,7 @@ with tab_forecast:
 
     if history_df is None:
         st.info(
-            "Для автоматического сравнения «Прогноз vs Факт» нужно минимум 5 записей пользователя "
-            "(модель обучается на первых 4+ записях и проверяется на следующих)."
+            "Для автоматического сравнения «Прогноз vs Факт» нужно минимум 5 записей пользователя. "
         )
     else:
         st.caption(
