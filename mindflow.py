@@ -333,7 +333,7 @@ def predict_next_energy(df, next_sleep: float, next_mood: int):
 
 # прогноз и факт
 def evaluate_forecast_history(df_user):
-    if df_user is None or len(df_user) < 4:
+    if df_user is None or len(df_user) < 5:
         return None, None
 
     df_sorted = df_user.copy()
@@ -348,11 +348,11 @@ def evaluate_forecast_history(df_user):
     df_sorted["energy"] = pd.to_numeric(df_sorted["energy"], errors="coerce")
     df_sorted = df_sorted.dropna(subset=["sleep", "mood", "energy"]).reset_index(drop=True)
 
-    if len(df_sorted) < 4:
+    if len(df_sorted) < 5:
         return None, None
 
     records = []
-    for i in range(3, len(df_sorted)):
+    for i in range(4, len(df_sorted)):
         train_df = df_sorted.iloc[:i]
         model = RandomForestRegressor(n_estimators=100, random_state=42)
         model.fit(train_df[["sleep", "mood"]], train_df["energy"])
@@ -474,7 +474,7 @@ def analyze_note_and_advise(
         "СОВЕТ: <развёрнутая, поддерживающая и конкретная рекомендация на 3-4 предложения: "
         "1) короткая поддержка по ситуации из заметки; "
         "2) 1-2 конкретных шага, как распределить силы и задачи на вечер/завтра с учётом прогноза энергии; "
-        "3) рекомендация по восстановлению/сну. Пиши в одном абзаце без переносов строк>"
+        "3) рекомендация по восстановлению/сну. Пиши в одном абзаце без переносов строк, будь внимательным к деталям>"
     )
 
     try:
@@ -617,9 +617,11 @@ df_user = (
 with tab_forecast:
     st.subheader("Интеллектуальный прогноз от ИИ")
 
+    pred_energy = None
     if len(df_user) < 5:
         st.info(
-            "Нужно хотя бы 5 записей в базе, чтобы обучить модель Случайного леса."
+            "Нужно хотя бы 5 записей в базе, чтобы обучить модель Случайного леса "
+            "и рассчитать прогноз энергии на завтра."
         )
     else:
         avg_sleep = round(float(df_user["sleep"].tail(7).mean()), 1)
@@ -644,8 +646,18 @@ with tab_forecast:
                 "Прогноз благоприятный: уровень энергии должен быть стабильным."
             )
 
+    # Анализ заметки и персональный совет — показываем всегда, если есть хотя бы 1 запись
+    st.divider()
+    st.subheader("Анализ заметки и персональный совет")
+
+    if df_user.empty:
+        st.info(
+            "Пока записей нет — заполни форму во вкладке «Дневник»."
+        )
+    else:
         last_row = df_user.iloc[-1]
-        last_note = str(last_row.get("note", "") or "").strip()
+        raw_note = str(last_row.get("note", "") or "").strip()
+        last_note = "" if raw_note.lower() in ("nan", "none") else raw_note
         last_sleep = last_row.get("sleep")
         last_mood = last_row.get("mood")
         last_energy = last_row.get("energy")
@@ -658,36 +670,32 @@ with tab_forecast:
             last_energy=last_energy,
         )
 
-        st.divider()
-        st.subheader("Анализ заметки и персональный совет")
-
         if last_note:
             st.markdown(f"**Последняя заметка:** «{last_note}»")
         else:
-            st.markdown("**Последняя заметка:** *пока не заполнена*")
+            st.markdown("**Последняя заметка:** *не заполнена (используется дежурный совет)*")
 
         st.markdown(f"**Тональность:** {tone_label}")
         st.markdown(f"**Уровень напряжения по тексту:** {stress_level}")
         st.info(f"**Совет на завтра:** {advice_text}")
         st.caption(f"Источник ответа: {mode_used}")
 
-        # вывод таблицы факт - прогноз
-        st.divider()
-        st.subheader("Проверка точности прогноза на прошлых записях")
-        history_df, mae_val = evaluate_forecast_history(df_user)
+    # Проверка точности прогноза на прошлых записях (MAE) — от 5 записей
+    st.divider()
+    st.subheader("Проверка точности прогноза на прошлых записях")
+    history_df, mae_val = evaluate_forecast_history(df_user)
 
-        if history_df is None:
-            st.info(
-                "Для автоматического сравнения «Прогноз vs Факт» нужно минимум 4 записи пользователя "
-                "(модель обучается на первых 3+ записях и проверяется на следующих)."
-            )
-        else:
-            st.caption(
-                "На каждом шаге модель обучалась на предыдущих записях и оценивалась по фактическому уровню энергии:"
-            )
-            st.metric("Средняя абсолютная ошибка (MAE)", f"{mae_val} / 5")
-            st.dataframe(history_df, use_container_width=True, hide_index=True)
-
+    if history_df is None:
+        st.info(
+            "Для автоматического сравнения «Прогноз vs Факт» нужно минимум 5 записей пользователя "
+            "(модель обучается на первых 4+ записях и проверяется на следующих)."
+        )
+    else:
+        st.caption(
+            "На каждом шаге модель обучалась на предыдущих записях и оценивалась по фактическому уровню энергии:"
+        )
+        st.metric("Средняя абсолютная ошибка (MAE)", f"{mae_val} / 5")
+        st.dataframe(history_df, use_container_width=True, hide_index=True)
 
 # Вкладка 3: ГРАФИКИ
 with tab_charts:
